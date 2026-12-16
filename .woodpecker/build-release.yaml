@@ -1,0 +1,36 @@
+# Equivalente a .github/workflows/build-release.yml
+# Push em qualquer branch (tags nao disparam, como o tags-ignore original) ou manual.
+# Secret necessario: github_token (PAT com permissao de criar releases neste repo).
+when:
+  - event: [push, manual]
+
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git
+    settings:
+      partial: false
+      depth: 0
+      tags: true
+
+steps:
+  - name: build-appimage
+    image: node:20-bookworm
+    commands:
+      - npm install -g bun >/dev/null
+      - bun install --frozen-lockfile
+      - bun run build
+      - stamp=$(date -u +'%Y%m%d-%H%M%S-%3N')
+      - appimage_path=$(find release -type f -name '*.AppImage' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
+      - if [ -z "$appimage_path" ]; then echo "AppImage was not generated." >&2; exit 1; fi
+      - mkdir -p dist && mv "$appimage_path" "dist/SteamRIP-Installer-Linux-$stamp.AppImage"
+      - echo "$stamp" > dist/.stamp
+
+  - name: publish-prerelease
+    image: alpine:3
+    environment:
+      GH_TOKEN:
+        from_secret: github_token
+    commands:
+      - apk add --no-cache github-cli >/dev/null
+      - STAMP=$(cat dist/.stamp)
+      - gh release create "build-$STAMP" dist/*.AppImage --repo "$CI_REPO" --title "Build $STAMP" --target "$CI_COMMIT_SHA" --prerelease --generate-notes
